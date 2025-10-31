@@ -1,0 +1,12 @@
+# Exclude sensitive files
+# sensitive_info.py
+.streamlit/secrets.toml
+
+# Exclude data and output directories
+data/*.csv
+/output/
+/output_files/
+/__pycache__/
+*.pyc
+.env
+.venv/

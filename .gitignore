@@ -1,0 +1,18 @@
+# Python cache and env
+__pycache__/
+*.pyc
+.env
+.venv/
+
+# Project-specific sensitive and outputs
+# sensitive_info.py
+.streamlit/secrets.toml
+
+# Data and output directories
+data/*.csv
+output/
+output_files/
+
+# Email previews
+email_preview.html
+email_preview.txt

@@ -1,0 +1,6 @@
+pandas>=1.5.0
+numpy>=1.21.0
+requests>=2.28.0
+matplotlib>=3.5.0
+pywin32>=304  # For Outlook COM interface on Windows
+streamlit>=1.32.0
