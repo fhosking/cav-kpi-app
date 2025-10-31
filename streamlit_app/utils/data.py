@@ -149,6 +149,10 @@ def load_report(csv_path: str | Path | None = None) -> Dict:
     # Always perform a fresh REDCap pull before loading data
     try_run_downloader()
     csv_path = str(_DEFAULT_CSV)
+    # Guard: ensure downloader actually created the CSV
+    if not Path(csv_path).exists():
+        st.error("Live REDCap pull failed. data/cavalthromb_report_1291.csv was not created. Check Secrets and network access.")
+        st.stop()
     parser = CAVALthrombKPIParser(csv_path)
     report = parser.generate_weekly_report()
     # expose parser + enrolled df for advanced views
