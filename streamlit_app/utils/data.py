@@ -166,7 +166,33 @@ def load_report(csv_path: str | Path | None = None) -> Dict:
 def compute_baseline_missing(enrolled_df: pd.DataFrame) -> pd.DataFrame:
     rows = []
     si = _import_sensitive_info()
+    # Prefer DAG mapping from API, fall back to legacy SITE_NAME_BY_CODE
+    dag_map = {}
+    try:
+        fetch_dag = getattr(si, "fetch_dag_mapping", None)
+        if callable(fetch_dag):
+            dag_map = fetch_dag() or {}
+    except Exception:
+        pass
     site_map = getattr(si, "SITE_NAME_BY_CODE", {}) if si else {}
+    
+    def get_site_name(row) -> str:
+        """Get display name from DAG (preferred) or rar_mdt (fallback)."""
+        dag = row.get("redcap_data_access_group")
+        if dag and not pd.isna(dag):
+            dag_str = str(dag).strip()
+            if dag_str and dag_str in dag_map:
+                return dag_map[dag_str]
+        # Fallback to rar_mdt
+        raw = row.get("rar_mdt")
+        if pd.isna(raw) or str(raw).strip() == "":
+            return "Unknown"
+        try:
+            code = int(float(raw)) if isinstance(raw, float) else int(raw)
+            return site_map.get(code, "Unknown")
+        except Exception:
+            return "Unknown"
+    
     for _, row in enrolled_df.iterrows():
         missing: List[str] = []
         for field, instrument in zip(BASELINE_COMPLETE_FIELDS, BASELINE_INSTRUMENTS):
@@ -174,26 +200,10 @@ def compute_baseline_missing(enrolled_df: pd.DataFrame) -> pd.DataFrame:
             if val != 2:
                 missing.append(instrument)
         if missing:
-            raw_site = row.get("rar_mdt", None)
-            # Blank/None -> Unknown, else must be present in mapping
-            if pd.isna(raw_site) or str(raw_site).strip() == "":
-                site_name = "Unknown"
-            else:
-                try:
-                    code = int(float(raw_site)) if isinstance(raw_site, float) else int(raw_site)
-                except Exception:
-                    print(f"[ERROR] Non-numeric site code encountered: '{raw_site}'", file=sys.stderr)
-                    raise SystemExit(1)
-                if code not in {int(k): v for k, v in site_map.items()}:
-                    print(f"[ERROR] Unmapped site code: {code}. Define SITE_NAME_BY_CODE in sensitive_info.py.", file=sys.stderr)
-                    raise SystemExit(1)
-                site_name = site_map.get(code)
             rows.append({
                 "record_id": row.get("record_id", "Unknown"),
-                # Include DAG for filtering and site name for display
                 "dag": row.get("redcap_data_access_group", None),
-                "site_code": row.get("rar_mdt", None),
-                "site": site_name,
+                "site": get_site_name(row),
                 "missing_instruments": ", ".join(missing),
                 "missing_list": missing,
             })

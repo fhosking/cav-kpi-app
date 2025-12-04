@@ -24,66 +24,25 @@ class CAVALthrombKPIParser:
         # Build case-insensitive column map for convenience
         self.colmap = {str(c).strip().lower(): c for c in self.df.columns}
         
-        # Resolve site mapping with multiple fallbacks to handle CLI/Streamlit differences
-        smap: Dict | None = None
-        # 1) Preferred: sensitive_info.get_site_mapping()
+        # Resolve DAG mapping from REDCap API (preferred) or fall back to legacy site_mapping
+        self.dag_mapping: Dict[str, str] = {}  # unique_group_name -> display name
+        self.site_mapping: Dict[int, str] = {}  # Legacy: rar_mdt int -> display name
+        
+        # 1) Try to fetch DAG mapping from REDCap API
+        try:
+            from sensitive_info import fetch_dag_mapping  # type: ignore
+            self.dag_mapping = fetch_dag_mapping() or {}
+            print(f"[DEBUG] DAG mapping loaded: {len(self.dag_mapping)} entries")
+        except Exception as e:
+            print(f"[DEBUG] Could not fetch DAG mapping: {e}")
+            self.dag_mapping = {}
+        
+        # 2) Also load legacy site_mapping for backwards compatibility
         try:
             from sensitive_info import get_site_mapping  # type: ignore
-            smap = get_site_mapping()
-            if not isinstance(smap, dict) or not smap:
-                smap = None
+            self.site_mapping = get_site_mapping() or {}
         except Exception:
-            smap = None
-        # 2) Fallback: sensitive_info._get_secret('SITE_NAME_BY_CODE')
-        if smap is None:
-            try:
-                import sensitive_info  # type: ignore
-                getter = getattr(sensitive_info, '_get_secret', None)
-                tmp = getter('SITE_NAME_BY_CODE') if callable(getter) else {}
-                smap = tmp if isinstance(tmp, dict) and tmp else None
-            except Exception:
-                smap = None
-        # 3) Final fallback: read local .streamlit/secrets.toml directly
-        if smap is None:
-            try:
-                from pathlib import Path as _Path
-                import tomllib as _toml
-                _root = _Path(__file__).resolve().parent
-                _secrets_path = _root / '.streamlit' / 'secrets.toml'
-                if _secrets_path.exists():
-                    with _secrets_path.open('rb') as f:
-                        data = _toml.load(f)
-                    tmp = data.get('SITE_NAME_BY_CODE', {}) if isinstance(data, dict) else {}
-                    smap = tmp if isinstance(tmp, dict) and tmp else None
-            except Exception:
-                smap = None
-
-        self.site_mapping: Dict[int, str] = {int(k): v for k, v in (smap.items() if isinstance(smap, dict) else [])}
-        # Debug diagnostics for site mapping
-        try:
-            print("[DEBUG] SITE_NAME_BY_CODE (resolved mapping):", smap)
-            print("[DEBUG] site_mapping (int keys):", sorted(self.site_mapping.keys()))
-        except Exception:
-            pass
-
-        # Validate site codes: blanks map to 'Unknown'; non-blank numeric codes must be mapped
-        site_col = self.colmap.get('rar_mdt', 'rar_mdt')
-        if site_col in self.df.columns:
-            unique_vals = self.df[site_col].dropna().astype(str).str.strip()
-            unique_vals = unique_vals[unique_vals != ''].unique()
-            try:
-                print("[DEBUG] unique non-blank site codes in data:", list(unique_vals))
-            except Exception:
-                pass
-            for raw in unique_vals:
-                try:
-                    code = int(float(raw)) if '.' in raw else int(raw)
-                except Exception:
-                    print(f"[ERROR] Non-numeric site code encountered: '{raw}'", file=sys.stderr)
-                    raise SystemExit(1)
-                if code not in self.site_mapping:
-                    print(f"[ERROR] Unmapped site code: {code}. Define SITE_NAME_BY_CODE in sensitive_info.py.", file=sys.stderr)
-                    raise SystemExit(1)
+            self.site_mapping = {}
         
         # Histology mapping
         self.histology_mapping = {
@@ -106,6 +65,29 @@ class CAVALthrombKPIParser:
         self.n_stage_mapping = {0: "N0", 1: "N1"}
         self.m_stage_mapping = {0: "M0", 1: "M1"}
         
+    def get_site_name(self, row) -> str:
+        """Get display name for a site from DAG (preferred) or rar_mdt (fallback).
+        
+        Uses redcap_data_access_group -> dag_mapping first,
+        falls back to rar_mdt -> site_mapping if DAG not available.
+        """
+        # Try DAG first
+        dag = row.get('redcap_data_access_group')
+        if dag and not pd.isna(dag):
+            dag_str = str(dag).strip()
+            if dag_str and dag_str in self.dag_mapping:
+                return self.dag_mapping[dag_str]
+        
+        # Fallback to rar_mdt
+        raw = row.get('rar_mdt')
+        if pd.isna(raw) or str(raw).strip() == '':
+            return 'Unknown'
+        try:
+            code = int(float(raw)) if isinstance(raw, float) else int(raw)
+            return self.site_mapping.get(code, 'Unknown')
+        except Exception:
+            return 'Unknown'
+
     def parse_timestamp(self, timestamp_str: str) -> datetime:
         """Parse timestamp string to datetime object."""
         if pd.isna(timestamp_str) or timestamp_str == "":
@@ -189,26 +171,12 @@ class CAVALthrombKPIParser:
             if dt and dt.date() > week_ago:
                 weekly_enrolled += 1
         
-        # Site breakdown (include Unknown for blanks only)
+        # Site breakdown using DAG mapping (preferred) or rar_mdt fallback
         site_breakdown = {}
-        unknown_count = 0
-        if 'rar_mdt' in enrolled.columns:
-            for _, row in enrolled.iterrows():
-                raw = row.get('rar_mdt')
-                if pd.isna(raw) or str(raw).strip() == '':
-                    unknown_count += 1
-                    continue
-                try:
-                    code = int(float(raw)) if isinstance(raw, float) else int(raw)
-                except Exception:
-                    print(f"[ERROR] Non-numeric site code encountered: '{raw}'", file=sys.stderr)
-                    raise SystemExit(1)
-                name = self.site_mapping.get(code)
-                if name:
-                    site_breakdown[name] = site_breakdown.get(name, 0) + 1
-                else:
-                    print(f"[ERROR] Unmapped site code: {code}. Define SITE_NAME_BY_CODE in sensitive_info.py.", file=sys.stderr)
-                    raise SystemExit(1)
+        for _, row in enrolled.iterrows():
+            name = self.get_site_name(row)
+            if name and name != 'Unknown':
+                site_breakdown[name] = site_breakdown.get(name, 0) + 1
         
         return {
             'total_enrolled': total_enrolled,
@@ -352,7 +320,7 @@ class CAVALthrombKPIParser:
                         if enr_dt.date() <= self.today and row.get(proms_complete_fields.get(0)) != 2:
                             proms_due.append({
                                 'patient_id': row.get('record_id', 'Unknown'),
-                                'site': self.site_mapping.get(row.get('rar_mdt'), 'Unknown'),
+                                'site': self.get_site_name(row),
                                 'month': 0,
                                 'due_date': enr_dt.date(),
                                 'completed': False,
@@ -395,7 +363,7 @@ class CAVALthrombKPIParser:
                         
                         proms_due.append({
                             'patient_id': row.get('record_id', 'Unknown'),
-                            'site': (lambda v: ('Unknown' if pd.isna(v) or str(v).strip()=='' else self.site_mapping[int(float(v)) if isinstance(v, float) else int(v)]))(row.get('rar_mdt')),
+                            'site': self.get_site_name(row),
                             'month': month,
                             'due_date': target_date.date(),
                             'completed': is_complete,
@@ -431,7 +399,7 @@ class CAVALthrombKPIParser:
                         
                         clinical_due.append({
                             'patient_id': row.get('record_id', 'Unknown'),
-                            'site': (lambda v: ('Unknown' if pd.isna(v) or str(v).strip()=='' else self.site_mapping[int(float(v)) if isinstance(v, float) else int(v)]))(row.get('rar_mdt')),
+                            'site': self.get_site_name(row),
                             'month': month,
                             'due_date': target_date,
                             'completed': is_complete,
@@ -504,23 +472,10 @@ class CAVALthrombKPIParser:
         # Site distribution (include Unknown for blanks only)
         site_distribution = {}
         unknown_count = 0
-        if 'rar_mdt' in enrolled.columns:
-            for _, row in enrolled.iterrows():
-                raw = row.get('rar_mdt')
-                if pd.isna(raw) or str(raw).strip() == '':
-                    unknown_count += 1
-                    continue
-                try:
-                    code = int(float(raw)) if isinstance(raw, float) else int(raw)
-                except Exception:
-                    print(f"[ERROR] Non-numeric site code encountered: '{raw}'", file=sys.stderr)
-                    raise SystemExit(1)
-                name = self.site_mapping.get(code)
-                if name:
-                    site_distribution[name] = site_distribution.get(name, 0) + 1
-                else:
-                    print(f"[ERROR] Unmapped site code: {code}. Define SITE_NAME_BY_CODE in sensitive_info.py.", file=sys.stderr)
-                    raise SystemExit(1)
+        for _, row in enrolled.iterrows():
+            name = self.get_site_name(row)
+            if name and name != 'Unknown':
+                site_distribution[name] = site_distribution.get(name, 0) + 1
         
         # Histology distribution
         histology_distribution = {}

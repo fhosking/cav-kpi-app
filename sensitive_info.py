@@ -54,20 +54,63 @@ GMAIL_APP_PASSWORD = _get_secret("GMAIL_APP_PASSWORD")
 # Public app URL base for links in emails (e.g., https://cav-kpi-app-XXXXX.streamlit.app)
 STREAMLIT_BASE_URL = _get_secret("STREAMLIT_BASE_URL")
 
-# Coerce SITE_NAME_BY_CODE keys to int (robust to malformed secrets)
+# Cache for DAG mapping fetched from REDCap API
+_dag_mapping_cache: dict[str, str] | None = None
+
+
+def fetch_dag_mapping() -> dict[str, str]:
+    """Fetch DAG mapping from REDCap API: unique_group_name -> data_access_group_name.
+    
+    Returns dict like {'imperial_college_h': 'Imperial', 'christie': 'Christie', ...}
+    """
+    global _dag_mapping_cache
+    if _dag_mapping_cache is not None:
+        return _dag_mapping_cache
+    
+    import requests
+    api_url = REDCAP_API_URL
+    token = REDCAP_API_TOKEN
+    
+    if not api_url or not token:
+        print("[WARN] REDCAP_API_URL or REDCAP_API_TOKEN not set; cannot fetch DAG mapping")
+        _dag_mapping_cache = {}
+        return _dag_mapping_cache
+    
+    try:
+        resp = requests.post(
+            api_url,
+            data={
+                'token': token,
+                'content': 'dag',
+                'format': 'json',
+                'returnFormat': 'json',
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        dags = resp.json()
+        # Build mapping: unique_group_name -> data_access_group_name
+        _dag_mapping_cache = {
+            d['unique_group_name']: d['data_access_group_name']
+            for d in dags
+            if 'unique_group_name' in d and 'data_access_group_name' in d
+        }
+        print(f"[DEBUG] Fetched {len(_dag_mapping_cache)} DAGs from REDCap API")
+    except Exception as e:
+        print(f"[ERROR] Failed to fetch DAG mapping from REDCap: {e}")
+        _dag_mapping_cache = {}
+    
+    return _dag_mapping_cache
+
+
+# Legacy function for backwards compatibility with existing code
 def get_site_mapping() -> dict[int, str]:
-    """Return site code->name mapping from secrets, with int keys. Safe for CLI and Streamlit."""
-    # Debug: show where we're reading secrets from and whether file exists
-    try:
-        print("[DEBUG] sensitive_info: local secrets path:", _LOCAL_SECRETS_PATH, "exists=", _LOCAL_SECRETS_PATH.exists())
-    except Exception:
-        pass
+    """Return site code->name mapping from secrets, with int keys.
+    
+    DEPRECATED: Use fetch_dag_mapping() for DAG-based lookups instead.
+    This is kept for backwards compatibility with code that uses rar_mdt integer codes.
+    """
     smap = _get_secret("SITE_NAME_BY_CODE", {}) or {}
-    try:
-        # Print shallow info to avoid leaking values
-        print("[DEBUG] sensitive_info: SITE_NAME_BY_CODE type:", type(smap), "len=", (len(smap) if isinstance(smap, dict) else 'n/a'))
-    except Exception:
-        pass
     if not isinstance(smap, dict):
         return {}
     coerced: dict[int, str] = {}
@@ -78,5 +121,7 @@ def get_site_mapping() -> dict[int, str]:
             continue
     return coerced
 
-# Expose attribute for existing imports; compute at import-time
-SITE_NAME_BY_CODE = get_site_mapping()
+
+# Expose attributes for existing imports
+SITE_NAME_BY_CODE = get_site_mapping()  # Legacy: int -> name
+DAG_NAME_MAPPING = None  # Will be populated on first call to fetch_dag_mapping()
