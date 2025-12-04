@@ -6,7 +6,7 @@ from utils.data import (
     load_report,
     CLINICAL_INSTRUMENT_BY_MONTH,
     build_redcap_link,
-    get_active_site_code,
+    get_active_site_filter,
     hide_default_sidebar_nav,
     build_record_link,
 )
@@ -14,10 +14,10 @@ from utils.data import (
 st.set_page_config(page_title="Clinical Follow-ups", page_icon="🏥", layout="wide")
 st.title("Clinical Follow-ups Overdue")
 hide_default_sidebar_nav()
-site_code = get_active_site_code()
+site_filter = get_active_site_filter()
 
 # Under-title navigation with explicit query param preservation
-suffix = f"?site={site_code}" if isinstance(site_code, int) else ""
+suffix = f"?site={site_filter}" if site_filter else ""
 st.markdown(
     f"[PROMs Overdue](/PROMs_Overdue{suffix}) · "
     f"[Baseline Missing](/Baseline_Missing{suffix}) · "
@@ -26,7 +26,7 @@ st.markdown(
 
 res = load_report()
 report = res["report"]
-enrolled_df = res["enrolled_df"][['record_id','rar_mdt']].copy()
+enrolled_df = res["enrolled_df"][['record_id','redcap_data_access_group']].copy()
 
 clinical_due = (report.get("follow_ups", {}) or {}).get("clinical_due", [])
 
@@ -50,18 +50,18 @@ for item in clinical_due:
 
 df = pd.DataFrame(rows)
 
-# Attach site_code via join to enable filtering
+# Attach DAG via join to enable filtering
 try:
     df = df.merge(enrolled_df, how='left', left_on='record_id', right_on='record_id')
-    df.rename(columns={'rar_mdt': 'site_code'}, inplace=True)
+    df.rename(columns={'redcap_data_access_group': 'dag'}, inplace=True)
 except Exception:
-    df['site_code'] = None
+    df['dag'] = None
 
-# Apply site filter from URL query parameter e.g., ?site=1
-if isinstance(site_code, int):
+# Apply site filter from URL query parameter e.g., ?site=imperial_college_h
+if site_filter:
     try:
-        df = df[df['site_code'] == site_code]
-        st.info(f"Filtered by site={site_code}")
+        df = df[df['dag'] == site_filter]
+        st.info(f"Filtered by site={site_filter}")
     except Exception:
         pass
 
@@ -69,7 +69,7 @@ c1, c2 = st.columns([3,1])
 with c1:
     st.caption("Only showing overdue and incomplete items. Links require REDCap login.")
 with c2:
-    export_df = df.drop(columns=[c for c in ["site_code", "record"] if c in df.columns])
+    export_df = df.drop(columns=[c for c in ["dag", "record"] if c in df.columns])
     st.download_button(
         "Download CSV",
         data=export_df.to_csv(index=False),
@@ -77,8 +77,8 @@ with c2:
         mime="text/csv",
     )
 
-# Hide site_code from display and place 'record' after 'record_id'
-display_df = df.drop(columns=["site_code"]) if "site_code" in df.columns else df
+# Hide dag from display and place 'record' after 'record_id'
+display_df = df.drop(columns=["dag"]) if "dag" in df.columns else df
 cols = list(display_df.columns)
 if "record" in cols and "record_id" in cols:
     cols = ["record_id", "record"] + [c for c in cols if c not in ("record_id", "record")]

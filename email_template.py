@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Dict
 import html
+from sensitive_info import STREAMLIT_BASE_URL
 
 
 def generate_html_email(kpi_data: Dict) -> str:
@@ -104,6 +105,26 @@ def generate_html_email(kpi_data: Dict) -> str:
     missing = issues.get('missing', {})
     email_availability_pct = issues.get('email_availability_pct', 0)
 
+    # Site filter for local reports (appended as ?site=<dag> to Streamlit URLs)
+    site_filter = kpi_data.get('site_filter') or ''
+    site_query = f'?site={html.escape(site_filter)}' if site_filter else ''
+
+    # Helper to format percentage: "--" if total is 0, otherwise formatted number
+    def fmt_pct(pct: float, total: int) -> str:
+        return "--" if total == 0 else f"{pct:.0f}"
+
+    # Helper to build "Fix these!" or smiley if 100% or N/A if 0 of 0
+    def fix_link_or_smiley(pct: float, total: int, page: str) -> str:
+        if total == 0:
+            # No items to track; show checkmark indicating no action needed
+            return '<div style="margin-top:6px; font-size:16px;">✓</div>'
+        if pct >= 100:
+            return '<div style="margin-top:6px; font-size:16px;">😊</div>'
+        if not STREAMLIT_BASE_URL:
+            return ''
+        url = f"{html.escape(str(STREAMLIT_BASE_URL).rstrip('/'))}/{page}{site_query}"
+        return f'<div style="margin-top:6px;"><a href="{url}" style="font-size:12px; font-weight:normal; text-decoration:underline;">Fix these!</a></div>'
+
     # HTML (table-based, inline styles)
     
     # Build cumulative recruitment section: prefer chart image if provided
@@ -187,6 +208,94 @@ def generate_html_email(kpi_data: Dict) -> str:
             f"</tr>"
         )
 
+    # Local/per-site reports: swap out some global-only sections for placeholders
+    is_local = bool(kpi_data.get('is_local'))
+
+    if is_local:
+        centres_section_html = (
+            """
+          <tr>
+            <td style=\"padding:0 20px 20px 20px;\">
+              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
+                <tr>
+                  <td style=\"background-color:#f8f9fa; padding:14px; font-weight:600; color:#2c3e50;\">Placeholder Section 1</td>
+                </tr>
+                <tr>
+                  <td style=\"padding:10px 14px; color:#6c757d; font-size:13px;\">This section will be added in a future version of this report.</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+            """
+        )
+        proms_section_html = (
+            """
+          <tr>
+            <td style=\"padding:0 20px 20px 20px;\">
+              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
+                <tr>
+                  <td style=\"background-color:#f8f9fa; padding:14px; font-weight:600; color:#2c3e50;\">Placeholder Section 2</td>
+                </tr>
+                <tr>
+                  <td style=\"padding:10px 14px; color:#6c757d; font-size:13px;\">This section will be added in a future version of this report.</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+            """
+        )
+    else:
+        centres_section_html = (
+            f"""
+          <tr>
+            <td style=\"padding:0 20px 20px 20px;\">
+              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
+                <tr>
+                  <td style=\"background-color:#f8f9fa; padding:14px; font-weight:600; color:#2c3e50;\">Centres Breakdown</td>
+                </tr>
+                <tr>
+                  <td style=\"padding:10px 14px;\">
+                    <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n"
+            f"                      <tr>\n"
+            f"                        <th align=\"left\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Site</th>\n"
+            f"                        <th align=\"right\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Count</th>\n"
+            f"                        <th align=\"right\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">% of total</th>\n"
+            f"                      </tr>\n"
+            f"                      {site_rows if site_rows else '<tr><td colspan=\"3\" style=\"padding:6px 8px; color:#6c757d;\">No site data</td></tr>'}\n"
+            f"                    </table>\n"
+            f"                  </td>\n"
+            f"                </tr>\n"
+            f"              </table>\n"
+            f"            </td>\n"
+            f"          </tr>\n"
+            f"            """
+        )
+        proms_section_html = (
+            f"""
+          <tr>
+            <td style=\"padding:0 20px 20px 20px;\">
+              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\"> 
+                <tr>
+                  <td style=\"background-color:#f8f9fa; padding:14px; font-weight:600; color:#2c3e50;\">PROMs Due (Not Completed)</td>
+                </tr>
+                <tr>
+                  <td style=\"padding:10px 14px;\">
+                    <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"> \n"
+            f"                      <tr>\n"
+            f"                        <th align=\"left\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Record ID</th>\n"
+            f"                        <th align=\"left\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Due Date</th>\n"
+            f"                        <th align=\"right\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Month</th>\n"
+            f"                      </tr>\n"
+            f"                      {proms_list_rows if proms_list_rows else '<tr><td colspan=\"3\" style=\"padding:6px 8px; color:#6c757d;\">None due in the current window</td></tr>'}\n"
+            f"                    </table>\n"
+                  f"                  </td>\n"
+                  f"                </tr>\n"
+                  f"              </table>\n"
+                  f"            </td>\n"
+                  f"          </tr>\n"
+                  f"            """
+        )
+
     html_out = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -223,9 +332,10 @@ def generate_html_email(kpi_data: Dict) -> str:
                   <td width=\"50%\" style=\"padding:8px;\">
                     <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
                       <tr><td style=\"padding:16px; text-align:center;\">
-                        <div style=\"font-size:28px; font-weight:bold; color:#2c3e50;\">{proms_pct:.0f}%</div>
+                        <div style='font-size:28px; font-weight:bold; color:#2c3e50;'>{fmt_pct(proms_pct, proms_expected_total)}%</div>
                         <div style=\"font-size:12px; color:#6c757d;\">PROMs Completed</div>
                         <div style=\"font-size:12px; color:#155724;\">{proms_expected_completed} of {proms_expected_total}</div>
+                        {fix_link_or_smiley(proms_pct, proms_expected_total, 'PROMs_Overdue')}
                       </td></tr>
                     </table>
                   </td>
@@ -234,18 +344,20 @@ def generate_html_email(kpi_data: Dict) -> str:
                   <td width=\"50%\" style=\"padding:8px;\">
                     <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
                       <tr><td style=\"padding:16px; text-align:center;\">
-                        <div style=\"font-size:28px; font-weight:bold; color:#2c3e50;\">{clinical_pct:.0f}%</div>
+                        <div style='font-size:28px; font-weight:bold; color:#2c3e50;'>{fmt_pct(clinical_pct, clinical_expected_total)}%</div>
                         <div style=\"font-size:12px; color:#6c757d;\">Clinical F/U Completed</div>
                         <div style=\"font-size:12px; color:#155724;\">{clinical_expected_completed} of {clinical_expected_total}</div>
+                        {fix_link_or_smiley(clinical_pct, clinical_expected_total, 'Clinical_Follow-ups')}
                       </td></tr>
                     </table>
                   </td>
                   <td width=\"50%\" style=\"padding:8px;\">
                     <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
                       <tr><td style=\"padding:16px; text-align:center;\">
-                        <div style=\"font-size:28px; font-weight:bold; color:#2c3e50;\">{baseline_pct:.0f}%</div>
+                        <div style='font-size:28px; font-weight:bold; color:#2c3e50;'>{fmt_pct(baseline_pct, baseline_forms.get('total_forms', 0))}%</div>
                         <div style=\"font-size:12px; color:#6c757d;\">Baseline Forms Complete</div>
                         <div style=\"font-size:12px; color:#155724;\">{baseline_forms.get('completed_forms', 0)} of {baseline_forms.get('total_forms', 0)}</div>
+                        {fix_link_or_smiley(baseline_pct, baseline_forms.get('total_forms', 0), 'Baseline_Missing')}
                       </td></tr>
                     </table>
                   </td>
@@ -258,50 +370,10 @@ def generate_html_email(kpi_data: Dict) -> str:
           {cumulative_section}
 
           <!-- Centres Breakdown -->
-          <tr>
-            <td style=\"padding:0 20px 20px 20px;\">
-              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
-                <tr>
-                  <td style=\"background-color:#f8f9fa; padding:14px; font-weight:600; color:#2c3e50;\">Centres Breakdown</td>
-                </tr>
-                <tr>
-                  <td style=\"padding:10px 14px;\">
-                    <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">
-                      <tr>
-                        <th align=\"left\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Site</th>
-                        <th align=\"right\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Count</th>
-                        <th align=\"right\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">% of total</th>
-                      </tr>
-                      {site_rows if site_rows else '<tr><td colspan="3" style="padding:6px 8px; color:#6c757d;">No site data</td></tr>'}
-                    </table>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
+          {centres_section_html}
 
           <!-- PROMs Due (Not Completed) -->
-          <tr>
-            <td style=\"padding:0 20px 20px 20px;\">
-              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #e9ecef;\">
-                <tr>
-                  <td style=\"background-color:#f8f9fa; padding:14px; font-weight:600; color:#2c3e50;\">PROMs Due (Not Completed)</td>
-                </tr>
-                <tr>
-                  <td style=\"padding:10px 14px;\">
-                    <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"> 
-                      <tr>
-                        <th align=\"left\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Record ID</th>
-                        <th align=\"left\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Due Date</th>
-                        <th align=\"right\" style=\"padding:6px 8px; border-bottom:1px solid #e9ecef; background-color:#f8f9fa;\">Month</th>
-                      </tr>
-                      {proms_list_rows if proms_list_rows else '<tr><td colspan="3" style="padding:6px 8px; color:#6c757d;">None due in the current window</td></tr>'}
-                    </table>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
+          {proms_section_html}
 
           <!-- Cohort snapshot -->
           {'' if cohort.get('total_patients', 0) == 0 else f'''

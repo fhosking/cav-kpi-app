@@ -16,3 +16,6 @@ output_files/
 # Email previews
 email_preview.html
 email_preview.txt
+
+# Recipient lists (contain email addresses)
+recipients_*.csv

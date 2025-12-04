@@ -135,6 +135,14 @@ def save_chart_from_series(series: List[Dict], output_path: str, title: str = "C
 
     dates = [datetime.fromisoformat(pt['date']) for pt in series]
     cumulative = [pt['cumulative'] for pt in series]
+
+    # Prepend origin point (day before first date, cumulative=0) so chart starts at 0
+    if dates:
+        from datetime import timedelta
+        origin_date = dates[0] - timedelta(days=1)
+        dates.insert(0, origin_date)
+        cumulative.insert(0, 0)
+
     # Ensure x-axis terminates at today's date by extending the last point if needed
     today_dt = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     if dates and dates[-1].date() < today_dt.date():

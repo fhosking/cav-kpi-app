@@ -190,7 +190,8 @@ def compute_baseline_missing(enrolled_df: pd.DataFrame) -> pd.DataFrame:
                 site_name = site_map.get(code)
             rows.append({
                 "record_id": row.get("record_id", "Unknown"),
-                # Include both code and name for filtering and display
+                # Include DAG for filtering and site name for display
+                "dag": row.get("redcap_data_access_group", None),
                 "site_code": row.get("rar_mdt", None),
                 "site": site_name,
                 "missing_instruments": ", ".join(missing),
@@ -211,27 +212,31 @@ def try_run_downloader() -> str:
     return proc.stdout.strip() or "Downloaded latest data."
 
 
-def get_active_site_code() -> int | None:
-    """Preserve and return the active site filter across pages via query params and session_state.
-    - If URL has ?site=X, store in session and return X.
-    - Else if session has site_code, set URL param and return it.
+def get_active_site_filter() -> str | None:
+    """Preserve and return the active site filter (DAG) across pages via query params and session_state.
+    - If URL has ?site=<dag>, store in session and return the DAG string.
+    - Else if session has site_filter, set URL param and return it.
     - Else return None.
     """
     qp = st.query_params
     param = qp.get('site') if hasattr(qp, 'get') else None
     if param is not None:
-        try:
-            code = int(param if isinstance(param, str) else param[0])
-            st.session_state['site_code'] = code
-            return code
-        except Exception:
-            return None
+        dag = str(param).strip()
+        if dag:
+            st.session_state['site_filter'] = dag
+            return dag
     # No query param: use session if present
-    code = st.session_state.get('site_code')
-    if isinstance(code, int):
+    dag = st.session_state.get('site_filter')
+    if isinstance(dag, str) and dag:
         try:
-            st.query_params = {**dict(st.query_params), 'site': str(code)}
+            st.query_params = {**dict(st.query_params), 'site': dag}
         except Exception:
             pass
-        return code
+        return dag
     return None
+
+
+# Legacy alias for backwards compatibility
+def get_active_site_code() -> str | None:
+    """Deprecated: use get_active_site_filter() instead."""
+    return get_active_site_filter()

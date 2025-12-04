@@ -10,3 +10,6 @@ data/*.csv
 *.pyc
 .env
 .venv/
+
+# Recipient lists (contain email addresses)
+recipients_*.csv

@@ -8,7 +8,7 @@ from utils.data import (
     BASELINE_INSTRUMENTS,
     BASELINE_COMPLETE_FIELDS,
     build_redcap_link,
-    get_active_site_code,
+    get_active_site_filter,
     hide_default_sidebar_nav,
     build_record_link,
 )
@@ -16,10 +16,10 @@ from utils.data import (
 st.set_page_config(page_title="Baseline Missing", page_icon="📋", layout="wide")
 st.title("Baseline Forms Missing")
 hide_default_sidebar_nav()
-site_code = get_active_site_code()
+site_filter = get_active_site_filter()
 
 # Under-title navigation with explicit query param preservation
-suffix = f"?site={site_code}" if isinstance(site_code, int) else ""
+suffix = f"?site={site_filter}" if site_filter else ""
 st.markdown(
     f"[PROMs Overdue](/PROMs_Overdue{suffix}) · "
     f"[Baseline Missing](/Baseline_Missing{suffix}) · "
@@ -39,7 +39,7 @@ for _, r in missing_df.iterrows():
         link = build_redcap_link(rid, inst) if inst else None
         long_rows.append({
             "record_id": rid,
-            "site_code": r.get("site_code"),
+            "dag": r.get("dag"),
             "site": r.get("site"),
             "instrument": inst,
             "resolve": link or None,
@@ -48,11 +48,11 @@ for _, r in missing_df.iterrows():
 
 missing_long = pd.DataFrame(long_rows)
 
-# Apply site filter from URL query parameter e.g., ?site=1
-if isinstance(site_code, int) and "site_code" in missing_long.columns:
+# Apply site filter from URL query parameter e.g., ?site=imperial_college_h
+if site_filter and "dag" in missing_long.columns:
     try:
-        missing_long = missing_long[missing_long['site_code'] == site_code]
-        st.info(f"Filtered by site={site_code}")
+        missing_long = missing_long[missing_long['dag'] == site_filter]
+        st.info(f"Filtered by site={site_filter}")
     except Exception:
         pass
 
@@ -62,7 +62,7 @@ with c1:
         "One row per missing baseline instrument. Resolve links open the specific instrument in REDCap.")
 with c2:
     # Export: keep raw record_id and drop helper columns
-    export_df = missing_long.drop(columns=[c for c in ["site_code", "record"] if c in missing_long.columns])
+    export_df = missing_long.drop(columns=[c for c in ["dag", "record"] if c in missing_long.columns])
     st.download_button(
         "Download CSV",
         data=export_df.to_csv(index=False),
@@ -70,8 +70,8 @@ with c2:
         mime="text/csv",
     )
 
-# Drop site_code from display; place 'record' after 'record_id'
-display_df = missing_long.drop(columns=["site_code"]) if "site_code" in missing_long.columns else missing_long
+# Drop dag from display; place 'record' after 'record_id'
+display_df = missing_long.drop(columns=["dag"]) if "dag" in missing_long.columns else missing_long
 cols = list(display_df.columns)
 if "record" in cols and "record_id" in cols:
     cols = ["record_id", "record"] + [c for c in cols if c not in ("record_id", "record")]

@@ -24,21 +24,57 @@ class CAVALthrombKPIParser:
         # Build case-insensitive column map for convenience
         self.colmap = {str(c).strip().lower(): c for c in self.df.columns}
         
-        # Site mapping centralized in sensitive_info
+        # Resolve site mapping with multiple fallbacks to handle CLI/Streamlit differences
+        smap: Dict | None = None
+        # 1) Preferred: sensitive_info.get_site_mapping()
         try:
-            import sensitive_info  # type: ignore
-            smap = getattr(sensitive_info, 'SITE_NAME_BY_CODE', None)
+            from sensitive_info import get_site_mapping  # type: ignore
+            smap = get_site_mapping()
             if not isinstance(smap, dict) or not smap:
-                smap = {}
+                smap = None
         except Exception:
-            smap = {}
-        self.site_mapping: Dict[int, str] = {int(k): v for k, v in smap.items()} if smap else {}
+            smap = None
+        # 2) Fallback: sensitive_info._get_secret('SITE_NAME_BY_CODE')
+        if smap is None:
+            try:
+                import sensitive_info  # type: ignore
+                getter = getattr(sensitive_info, '_get_secret', None)
+                tmp = getter('SITE_NAME_BY_CODE') if callable(getter) else {}
+                smap = tmp if isinstance(tmp, dict) and tmp else None
+            except Exception:
+                smap = None
+        # 3) Final fallback: read local .streamlit/secrets.toml directly
+        if smap is None:
+            try:
+                from pathlib import Path as _Path
+                import tomllib as _toml
+                _root = _Path(__file__).resolve().parent
+                _secrets_path = _root / '.streamlit' / 'secrets.toml'
+                if _secrets_path.exists():
+                    with _secrets_path.open('rb') as f:
+                        data = _toml.load(f)
+                    tmp = data.get('SITE_NAME_BY_CODE', {}) if isinstance(data, dict) else {}
+                    smap = tmp if isinstance(tmp, dict) and tmp else None
+            except Exception:
+                smap = None
+
+        self.site_mapping: Dict[int, str] = {int(k): v for k, v in (smap.items() if isinstance(smap, dict) else [])}
+        # Debug diagnostics for site mapping
+        try:
+            print("[DEBUG] SITE_NAME_BY_CODE (resolved mapping):", smap)
+            print("[DEBUG] site_mapping (int keys):", sorted(self.site_mapping.keys()))
+        except Exception:
+            pass
 
         # Validate site codes: blanks map to 'Unknown'; non-blank numeric codes must be mapped
         site_col = self.colmap.get('rar_mdt', 'rar_mdt')
         if site_col in self.df.columns:
             unique_vals = self.df[site_col].dropna().astype(str).str.strip()
             unique_vals = unique_vals[unique_vals != ''].unique()
+            try:
+                print("[DEBUG] unique non-blank site codes in data:", list(unique_vals))
+            except Exception:
+                pass
             for raw in unique_vals:
                 try:
                     code = int(float(raw)) if '.' in raw else int(raw)
@@ -107,6 +143,39 @@ class CAVALthrombKPIParser:
         # Calculate weekly increment (last 7 days)
         week_ago = self.today - timedelta(days=7)
         weekly_enrolled = 0
+        # Diagnostics: compare counts with and without enr_pid filter
+        try:
+            enr_dat_col = self.colmap.get('enr_dat', 'enr_dat')
+            df = self.df
+            # rows with enr_dat present within last 7 days (regardless of enr_pid)
+            recent_mask = df[enr_dat_col].notna() & (df[enr_dat_col].astype(str).str.strip() != '')
+            recent_dates = []
+            for v in df.loc[recent_mask, enr_dat_col].astype(str):
+                dt = None
+                for fmt in ["%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"]:
+                    try:
+                        dt = datetime.strptime(v.strip(), fmt)
+                        break
+                    except Exception:
+                        continue
+                if dt is not None and dt.date() > week_ago:
+                    recent_dates.append(dt.date())
+            print(f"[ENROLLED][DEBUG] enr_dat within last 7 days (any): {len(recent_dates)}")
+            # recent within enrolled (with enr_pid present)
+            enrolled_recent = 0
+            for _, row in enrolled.iterrows():
+                dt = None
+                for fmt in ["%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"]:
+                    try:
+                        dt = datetime.strptime(str(row.get('enr_dat')).strip(), fmt)
+                        break
+                    except Exception:
+                        continue
+                if dt and dt.date() > week_ago:
+                    enrolled_recent += 1
+            print(f"[ENROLLED][DEBUG] enr_dat within last 7 days (with enr_pid filter): {enrolled_recent}")
+        except Exception:
+            pass
         
         # Weekly increment based on enr_dat (not timestamp)
         for _, row in enrolled.iterrows():
@@ -564,6 +633,14 @@ class CAVALthrombKPIParser:
         df = self.df.copy()
         mask_enr_dat = df[enr_dat_col].notna() & (df[enr_dat_col].astype(str).str.strip() != '')
         mask_enr_pid = df[enr_pid_col].notna() & (df[enr_pid_col].astype(str).str.strip() != '')
+        try:
+            total = len(df)
+            c_enr_dat = int(mask_enr_dat.sum())
+            c_enr_pid = int(mask_enr_pid.sum())
+            c_both = int((mask_enr_dat & mask_enr_pid).sum())
+            print(f"[ENROLLED][DEBUG] total={total} enr_dat_present={c_enr_dat} enr_pid_present={c_enr_pid} both={c_both}")
+        except Exception:
+            pass
         return df[mask_enr_dat & mask_enr_pid]
 
     def get_issues(self) -> Dict:

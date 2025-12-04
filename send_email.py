@@ -105,6 +105,7 @@ def build_comparisons(curr: dict, prev: dict) -> dict:
         'baseline': comp(curr['baseline'], prev['baseline'])
     }
 import os
+import hashlib
 from datetime import datetime, timedelta
 import csv
 import smtplib
@@ -170,7 +171,8 @@ def generate_inline_html(kpi_data: dict, html_content: str, inline_image_path: s
         direction = c.get('direction', 'flat')
         sym = '▲' if direction == 'up' else ('▼' if direction == 'down' else '–')
         color = '#155724' if direction == 'up' else ('#721c24' if direction == 'down' else '#6c757d')
-        return f"<div style=\"font-size:12px; color:{color};\">Last week: {pct:.0f}% {comp} of {tot} {sym}</div>"
+        pct_str = "--" if tot == 0 else f"{pct:.0f}"
+        return f"<div style=\"font-size:12px; color:{color};\">Last week: {pct_str}% {comp} of {tot} {sym}</div>"
     # Reorder lines: show 'This week: X of Y' first, then 'Last week: ...'
     # Build current strings from kpi_data
     proms_cur_c = (kpi_data.get('follow_ups') or {}).get('proms_expected', {}).get('completed', 0)
@@ -182,8 +184,8 @@ def generate_inline_html(kpi_data: dict, html_content: str, inline_image_path: s
 
     # Replace the existing current lines to include 'This week:' and append last-week note after them
     html = html.replace(f">{proms_cur_c} of {proms_cur_t}</div>", f">This week: {proms_cur_c} of {proms_cur_t}</div>{build_note('proms')}")
-    clinical_fix_link = '<div><a href="https://urologistics.shinyapps.io/cavalthromb-todo/" style="font-size:12px; font-weight:normal; text-decoration:underline;">Fix these!</a></div>'
-    html = html.replace(f">{clinical_cur_c} of {clinical_cur_t}</div>", f">This week: {clinical_cur_c} of {clinical_cur_t}</div>{build_note('clinical')}{clinical_fix_link}")
+    # Remove legacy Shiny "Fix these!" injection; links are now embedded in the template using STREAMLIT_BASE_URL
+    html = html.replace(f">{clinical_cur_c} of {clinical_cur_t}</div>", f">This week: {clinical_cur_c} of {clinical_cur_t}</div>{build_note('clinical')}")
     html = html.replace(f">{base_cur_c} of {base_cur_t}</div>", f">This week: {base_cur_c} of {base_cur_t}</div>{build_note('baseline')}")
     # Post-process Issues section labels: remove bracketed field refs
     html = html.replace('NHS Number (encrypted) (enr_pid)', 'NHS Number (encrypted)')
@@ -318,6 +320,17 @@ def generate_weekly_html_report(csv_path: str = 'data/cavalthromb_report_1291.cs
         except Exception as e:
             print(f"[WARN] Download step failed: {e}")
         
+        # Show details of the current CSV being used
+        try:
+            if os.path.exists(csv_path):
+                mtime = datetime.fromtimestamp(os.path.getmtime(csv_path)).strftime('%Y-%m-%d %H:%M:%S')
+                size_kb = os.path.getsize(csv_path) / 1024.0
+                print(f"[DATA] Current CSV: {csv_path} | mtime={mtime} | size={size_kb:.1f} KB")
+            else:
+                print(f"[DATA][WARN] CSV not found at expected path: {csv_path}")
+        except Exception as e:
+            print(f"[DATA][WARN] Could not stat CSV: {e}")
+
         # Generate KPI data
         print("Parsing CAVALthromb data...")
         parser = CAVALthrombKPIParser(csv_path)
@@ -348,11 +361,38 @@ def generate_weekly_html_report(csv_path: str = 'data/cavalthromb_report_1291.cs
                 except Exception:
                     print(f"[COMPARE] Current CSV: {csv_path}")
                     print(f"[COMPARE] Previous CSV: {prev_path}")
+                # Print quick file hashes and line counts to verify differences
+                try:
+                    def sha256(p: str) -> str:
+                        h = hashlib.sha256()
+                        with open(p, 'rb') as f:
+                            for chunk in iter(lambda: f.read(8192), b''):
+                                h.update(chunk)
+                        return h.hexdigest()[:16]
+                    def line_count(p: str) -> int:
+                        with open(p, 'r', encoding='utf-8') as f:
+                            return max(0, sum(1 for _ in f) - 1)
+                    cur_hash, cur_lines = sha256(csv_path), line_count(csv_path)
+                    prev_hash, prev_lines = sha256(prev_path), line_count(prev_path)
+                    print(f"[COMPARE] Current sha256={cur_hash} lines={cur_lines} | Previous sha256={prev_hash} lines={prev_lines}")
+                except Exception as e:
+                    print(f"[COMPARE][WARN] Could not compute file hashes/lines: {e}")
                 prev = build_kpi_summary(prev_path)
                 curr = build_kpi_summary(csv_path)
+                # Print summary numbers to verify week-to-week values
+                try:
+                    print(f"[COMPARE][CUR]    PROMs: {curr['proms']} | Clinical: {curr['clinical']} | Baseline: {curr['baseline']}")
+                    print(f"[COMPARE][PREV]   PROMs: {prev['proms']} | Clinical: {prev['clinical']} | Baseline: {prev['baseline']}")
+                except Exception:
+                    pass
                 kpi_data['comparisons'] = build_comparisons(curr, prev)
             else:
                 print("[COMPARE] No previous archive found. Skipping week-over-week comparison.")
+                # List any existing archives to aid debugging
+                try:
+                    print(f"[COMPARE] Available archives: {sorted([p for p in glob.glob(os.path.join('data','IR1CAVALThromb_DATA_*.csv'))])}")
+                except Exception:
+                    pass
                 kpi_data['comparisons'] = {}
         except Exception as e:
             print(f"[WARN] Could not compute week-over-week comparisons: {e}")
